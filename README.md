@@ -1,169 +1,115 @@
-# LogSentry – Authentication Log Parser
+# LogSentry – Authentication Log Analyzer & Brute-Force Detector
 
-LogSentry is a beginner-friendly Python project developed for the SkillMe Cybersecurity Internship (Week 1).
-
-It reads authentication log files line by line and extracts important information such as timestamps, usernames, IP addresses, and login status.
-
-The project helps beginners understand how security analysts examine authentication logs to identify login activity and suspicious patterns.
+LogSentry is a beginner-friendly Python project developed during the SkillMe Cybersecurity Internship. Week 1 introduced authentication log parsing. Week 2 extends the same project with time-based failed-login detection.
 
 ## Features
 
-- Reads authentication logs line by line.
-- Extracts timestamps, usernames, IP addresses, and login status.
-- Uses Python Regular Expressions (Regex) with named groups.
-- Stores valid log entries as dictionaries in a list.
-- Counts successful and failed login attempts.
-- Identifies malformed log entries and skips them without crashing.
-- Displays the line number and reason for invalid entries.
-- Counts unique IP addresses and usernames.
-- Identifies IP addresses with repeated login attempts.
+### Week 1 – Log Analysis
+- Reads an authentication log line by line.
+- Extracts timestamp, username, IP address, and login status using regex named groups.
+- Stores valid records as dictionaries.
+- Counts total, valid, and invalid records.
+- Counts successful and failed logins.
+- Reports unique IP addresses and usernames.
+- Skips malformed records and reports their line numbers and reasons.
+
+### Week 2 – Brute-Force Detection
+- Converts timestamps into Python `datetime` objects.
+- Counts failed logins per IP address and per username.
+- Displays the top five IP addresses and usernames by failed-login count.
+- Flags an IP address with at least five failed logins inside a two-minute window.
+- Also reports username-based bursts using the same configurable rule.
+- Uses a sliding-window check after sorting failure timestamps.
 
 ## Project Structure
 
 ```text
 LogSentry/
-│
 ├── logsentry.py
 ├── sample_auth.log
+├── test_logsentry.py
 └── README.md
 ```
 
 ## Requirements
 
-- Kali Linux or another Linux distribution.
-- Python 3.
-- Git (only required if cloning the repository).
+- Python 3.8 or newer
+- `pytest` (only needed to run automated tests)
 
-No external Python libraries are required. The project uses Python's built-in modules.
+The main program uses Python standard-library modules only.
 
-## 1. Check Python Installation
+## Configuration
 
-Open your terminal and run:
+Open `logsentry.py` and change these values near the top of the file:
 
-```bash
-python3 --version
+```python
+FAILURE_THRESHOLD = 5
+TIME_WINDOW_MINUTES = 2
+TOP_N = 5
 ```
 
-If Python is installed, you will see its version, for example:
+For example, setting `FAILURE_THRESHOLD = 6` changes the detection rule to six or more failures within the configured time window.
 
-```text
-Python 3.x.x
-```
+## Run the Project
 
-You can then proceed to run the project.
-
-### If Python Is Not Installed
-
-On Kali Linux, install Python 3 using:
-
-```bash
-sudo apt update
-sudo apt install python3 -y
-```
-
-Verify the installation:
-
-```bash
-python3 --version
-```
-
-## 2. Get the Project
-
-You can get the project in either of the following ways.
-
-### Method A: Clone the Repository (Recommended)
-
-Install Git if it is not already installed:
-
-```bash
-sudo apt install git -y
-```
-
-Clone the repository:
-
-```bash
-git clone https://github.com/YOUR_USERNAME/LogSentry.git
-```
-
-Enter the project directory:
-
-```bash
-cd LogSentry
-```
-
-Replace `YOUR_USERNAME` with the actual GitHub username.
-
-### Method B: Download the ZIP File
-
-1. Open the LogSentry GitHub repository.
-2. Click the green **Code** button.
-3. Select **Download ZIP**.
-4. Extract the downloaded ZIP file.
-5. Open a terminal inside the extracted project folder.
-
-## 3. Run the Project
-
-Make sure these two files are in the same directory:
-
-- `logsentry.py`
-- `sample_auth.log`
-
-Run the following command:
+Keep `logsentry.py` and `sample_auth.log` in the same folder, then run:
 
 ```bash
 python3 logsentry.py
 ```
 
-The script will read the log file line by line.
+You can also provide another log-file path:
 
-It displays:
-- Each original log entry.
-- Parsed information for valid entries.
-- A skipped message for invalid entries.
-- A final LogSentry report.
+```bash
+python3 logsentry.py path/to/another_auth.log
+```
 
-## 4. Sample Report
+The program first prints each line as it is read, then displays the Week 1 analysis report and the Week 2 detection report.
 
-The final report includes:
+## Run Automated Tests
 
-- Total records.
-- Valid records.
-- Invalid records.
-- Successful logins.
-- Failed logins.
-- Unique IP addresses.
-- Unique usernames.
-- Suspicious IP addresses.
-- Details of invalid records and their line numbers.
+Install pytest if it is not already installed:
 
-## 5. Ethics and Legal Notice
+```bash
+python3 -m pip install pytest
+```
 
-**Important: Use this project responsibly.**
+On Kali Linux, if pip installation is restricted by the system Python environment, use a virtual environment:
 
-Scanning, accessing, or attacking systems that you do not own or do not have written permission to test is illegal.
+```bash
+sudo apt update
+sudo apt install python3-venv -y
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install pytest
+```
 
-This project uses only generated sample authentication logs with fictional usernames and sample login activity.
+Run tests from the project folder:
 
-Do not use real users' authentication logs or private information without proper authorization.
+```bash
+python3 -m pytest -v
+```
 
-Use this project only for educational purposes and authorized cybersecurity learning.
+Tests cover a five-failure burst inside two minutes, five failures spread over an hour, successful logins, username-based detection, malformed entries, and threshold behavior.
+
+## Sample Log Data
+
+`sample_auth.log` contains generated sample authentication events, including malformed records for parser validation and a burst of failed attempts from `192.168.1.10` for detection testing. All usernames and events are fictional.
+
+## Ethics and Legal Notice
+
+**Only analyze logs from systems you own or have written permission to assess.** Accessing, scanning, or attacking systems without authorization is illegal. This project uses generated sample logs for educational purposes only.
 
 ## Learning Objectives
 
-Through this project, beginners can learn:
-
-- Authentication logs and their importance in cybersecurity.
-- Python file handling.
-- Reading files line by line.
-- String processing.
-- Regular Expressions (Regex).
-- Named regex groups.
-- Python lists and dictionaries.
-- Basic error handling.
-- Identifying suspicious authentication activity.
+- Python file handling, lists, dictionaries, and `Counter`
+- Regular expressions and named groups
+- Timestamp parsing with `datetime`
+- Sorting events and sliding time windows
+- Threshold-based brute-force detection
+- Writing automated tests with `pytest`
 
 ## Internship
 
-**SkillMe Cybersecurity Internship – Week 1**
-
-Project: LogSentry – Authentication Log Parser
+**SkillMe Cybersecurity Internship – Week 1 and Week 2**  
+Project: LogSentry – Authentication Log Analyzer & Brute-Force Detector
