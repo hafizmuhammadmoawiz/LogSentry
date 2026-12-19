@@ -1,68 +1,67 @@
-"""LogSentry: authentication log analysis and simple brute-force detection."""
-
+"""LogSentry: multi-format authentication log analyzer and brute-force detector."""
 import argparse
+import csv
 import ipaddress
+import json
 import re
+import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
 
-# -------------------- CONFIGURATION --------------------
 LOG_FILE = Path(__file__).with_name("sample_auth.log")
+AUTHLOG_FILE = Path(__file__).with_name("sample_authlog.log")
 FAILURE_THRESHOLD = 5
 TIME_WINDOW_MINUTES = 2
 TOP_N = 5
-# -------------------------------------------------------
+CSV_OUTPUT = Path("alerts.csv")
+JSON_OUTPUT = Path("alerts.json")
 
-LOG_PATTERN = re.compile(
-    r"^(?P<timestamp>\S+ \S+) "
-    r"username=(?P<username>\S*) "
-    r"ip=(?P<ip>\S+) "
-    r"status=(?P<status>SUCCESS|FAILED)$"
-)
+CUSTOM_PATTERN = re.compile(r"^(?P<timestamp>\S+ \S+) username=(?P<username>\S*) ip=(?P<ip>\S+) status=(?P<status>SUCCESS|FAILED)$")
 TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
+SYSLOG_PATTERN = re.compile(r"^(?P<month>[A-Z][a-z]{2})\s+(?P<day>\d{1,2})\s+(?P<clock>\d{2}:\d{2}:\d{2})\s+(?P<host>\S+)\s+sshd(?:\[\d+\])?:\s+(?P<message>.+)$")
+FAILED_PASSWORD_PATTERN = re.compile(r"^Failed password for (?:(?:invalid user)\s+)?(?P<username>\S+) from (?P<ip>\S+) port \d+(?:\s+ssh\d+)?$")
+ACCEPTED_PASSWORD_PATTERN = re.compile(r"^Accepted (?:password|publickey|keyboard-interactive/pam) for (?P<username>\S+) from (?P<ip>\S+) port \d+(?:\s+ssh\d+)?$")
+INVALID_USER_PATTERN = re.compile(r"^Invalid user (?P<username>\S+) from (?P<ip>\S+)(?: port \d+)?$")
+
+
+def valid_ip(value):
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
 
 
 def get_invalid_reason(line):
-    """Return a readable reason for a malformed log line."""
-    if not line or not any(field in line for field in ("username=", "ip=", "status=")):
+    if not line or not any(x in line for x in ("username=", "ip=", "status=")):
         return "Incorrect log structure"
-
-    timestamp_match = re.match(r"^(\S+ \S+)", line)
-    if not timestamp_match:
+    match = re.match(r"^(\S+ \S+)", line)
+    if not match:
         return "Invalid timestamp"
     try:
-        datetime.strptime(timestamp_match.group(1), TIMESTAMP_FORMAT)
+        datetime.strptime(match.group(1), TIMESTAMP_FORMAT)
     except ValueError:
         return "Invalid timestamp"
-
-    username_match = re.search(r"(?:^|\s)username=(\S*)", line)
-    if username_match and not username_match.group(1):
+    user = re.search(r"(?:^|\s)username=(\S*)", line)
+    if user and not user.group(1):
         return "Missing username"
-    if not username_match:
+    if not user:
         return "Incorrect log structure"
-
-    ip_match = re.search(r"(?:^|\s)ip=(\S+)", line)
-    if not ip_match:
+    ip = re.search(r"(?:^|\s)ip=(\S+)", line)
+    if not ip:
         return "Incorrect log structure"
-    try:
-        ipaddress.IPv4Address(ip_match.group(1))
-    except ipaddress.AddressValueError:
+    if not valid_ip(ip.group(1)):
         return "Invalid IP format"
-
     if not re.search(r"(?:^|\s)status=(SUCCESS|FAILED)$", line):
-        if "status=" not in line:
-            return "Missing status"
-        return "Incorrect log structure"
+        return "Missing status" if "status=" not in line else "Incorrect log structure"
     return "Incorrect log structure"
 
 
 def parse_log_line(line):
-    """Parse one line. Return (record, None) or (None, invalid_reason)."""
-    match = LOG_PATTERN.fullmatch(line.strip())
+    match = CUSTOM_PATTERN.fullmatch(line.strip())
     if not match:
         return None, get_invalid_reason(line.strip())
-
     data = match.groupdict()
     try:
         timestamp = datetime.strptime(data["timestamp"], TIMESTAMP_FORMAT)
@@ -70,162 +69,173 @@ def parse_log_line(line):
         return None, "Invalid timestamp"
     if not data["username"]:
         return None, "Missing username"
-    try:
-        ipaddress.IPv4Address(data["ip"])
-    except ipaddress.AddressValueError:
+    if not valid_ip(data["ip"]):
         return None, "Invalid IP format"
-
-    return {
-        "timestamp": timestamp,
-        "timestamp_text": data["timestamp"],
-        "username": data["username"],
-        "ip": data["ip"],
-        "status": data["status"],
-    }, None
+    return {"timestamp": timestamp, "timestamp_text": data["timestamp"],
+            "username": data["username"], "ip": data["ip"], "status": data["status"]}, None
 
 
-def find_bursts(records, group_field, threshold=FAILURE_THRESHOLD,
-                window_minutes=TIME_WINDOW_MINUTES):
-    """Find keys with at least threshold failures inside any time window.
+def parse_authlog_line(line, year=None):
+    """Parse common OpenSSH auth.log password/success events (syslog year is omitted)."""
+    match = SYSLOG_PATTERN.fullmatch(line.strip())
+    if not match:
+        return None, "Unrecognized auth.log line"
+    data = match.groupdict()
+    try:
+        timestamp = datetime.strptime(
+            f"{data['month']} {data['day']} {year or datetime.now().year} {data['clock']}",
+            "%b %d %Y %H:%M:%S")
+    except ValueError:
+        return None, "Invalid auth.log timestamp"
+    message = data["message"]
+    failed = FAILED_PASSWORD_PATTERN.fullmatch(message)
+    accepted = ACCEPTED_PASSWORD_PATTERN.fullmatch(message)
+    if failed:
+        event, status = failed.groupdict(), "FAILED"
+    elif accepted:
+        event, status = accepted.groupdict(), "SUCCESS"
+    elif INVALID_USER_PATTERN.fullmatch(message):
+        return None, "Auth.log invalid-user notice (not a login result)"
+    else:
+        return None, "Unsupported auth.log event"
+    if not valid_ip(event["ip"]):
+        return None, "Invalid IP format"
+    return {"timestamp": timestamp, "timestamp_text": timestamp.strftime(TIMESTAMP_FORMAT),
+            "username": event["username"], "ip": event["ip"], "status": status}, None
 
-    Returns {key: highest_failure_count_seen_in_a_window}.
-    """
-    window = timedelta(minutes=window_minutes)
-    events_by_key = defaultdict(list)
+
+def find_bursts(records, group_field, threshold=FAILURE_THRESHOLD, window_minutes=TIME_WINDOW_MINUTES):
+    if group_field not in {"ip", "username"}:
+        raise ValueError("group_field must be 'ip' or 'username'")
+    if threshold < 1 or window_minutes <= 0:
+        raise ValueError("threshold and window_minutes must be positive")
+    events = defaultdict(list)
     for record in records:
         if record["status"] == "FAILED":
-            events_by_key[record[group_field]].append(record["timestamp"])
-
-    alerts = {}
-    for key, times in events_by_key.items():
+            events[record[group_field]].append(record["timestamp"])
+    alerts, window = {}, timedelta(minutes=window_minutes)
+    for key, times in events.items():
         times.sort()
-        left = 0
-        highest_count = 0
-        for right, current_time in enumerate(times):
-            while current_time - times[left] > window:
+        left = highest = 0
+        for right, current in enumerate(times):
+            while current - times[left] > window:
                 left += 1
-            count_in_window = right - left + 1
-            highest_count = max(highest_count, count_in_window)
-        if highest_count >= threshold:
-            alerts[key] = highest_count
+            highest = max(highest, right - left + 1)
+        if highest >= threshold:
+            alerts[key] = highest
     return alerts
 
 
-def analyze_file(log_file):
-    """Read a log file and return parsed records, invalid rows and total lines."""
-    records = []
-    invalid_records = []
-    total_records = 0
+def build_alerts(records):
+    alerts = []
+    for field, rule in (("ip", "failed_login_burst_by_ip"), ("username", "failed_login_burst_by_username")):
+        for key, count in sorted(find_bursts(records, field).items()):
+            related = [r for r in records if r["status"] == "FAILED" and r[field] == key]
+            alerts.append({"time": max(r["timestamp"] for r in related).strftime(TIMESTAMP_FORMAT),
+                           "ip": key if field == "ip" else "", "user": key if field == "username" else "",
+                           "count": count, "rule_name": rule})
+    return alerts
 
-    with open(log_file, "r", encoding="utf-8") as file:
-        for line_number, raw_line in enumerate(file, start=1):
-            total_records += 1
-            line = raw_line.strip()
-            print(f"\nReading Line {line_number}: {line}")
-            record, error = parse_log_line(line)
+
+def export_alerts(alerts, csv_path=CSV_OUTPUT, json_path=JSON_OUTPUT):
+    fields = ["time", "ip", "user", "count", "rule_name"]
+    with open(csv_path, "w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(alerts)
+    with open(json_path, "w", encoding="utf-8") as file:
+        json.dump(alerts, file, indent=4)
+
+
+def analyze_file(log_file, log_format="custom", year=None, verbose=True):
+    records, invalid, total = [], [], 0
+    line_parser = parse_log_line if log_format == "custom" else lambda line: parse_authlog_line(line, year)
+    with open(log_file, "r", encoding="utf-8", errors="replace") as file:
+        for number, raw in enumerate(file, 1):
+            total += 1
+            line = raw.strip()
+            if not line:
+                invalid.append({"line": number, "reason": "Empty line"})
+                if verbose:
+                    print(f"Reading Line {number}: [empty]\nSkipped: Empty line")
+                continue
+            record, error = line_parser(line)
             if error:
-                invalid_records.append({"line": line_number, "reason": error})
-                print(f"Skipped: {error}")
+                invalid.append({"line": number, "reason": error})
+                if verbose:
+                    print(f"Reading Line {number}: {line}\nSkipped: {error}")
                 continue
             records.append(record)
-            print(
-                f"Parsed: Timestamp={record['timestamp_text']} | "
-                f"Username={record['username']} | IP={record['ip']} | "
-                f"Status={record['status']}"
-            )
-    return records, invalid_records, total_records
+            if verbose:
+                print(f"Reading Line {number}: {line}")
+                print(f"Parsed: Timestamp={record['timestamp_text']} | Username={record['username']} | IP={record['ip']} | Status={record['status']}")
+    return records, invalid, total
 
 
-def print_report(records, invalid_records, total_records):
-    """Print the Week 1 summary and the new Week 2 detection summary."""
-    status_counts = Counter(record["status"] for record in records)
-    all_ip_counts = Counter(record["ip"] for record in records)
-    failed_records = [record for record in records if record["status"] == "FAILED"]
-    failed_ip_counts = Counter(record["ip"] for record in failed_records)
-    failed_user_counts = Counter(record["username"] for record in failed_records)
-
-    # Week 1 report: retain the original total-attempt repeated-IP summary.
-    repeated_ips = {
-        ip: count for ip, count in all_ip_counts.items() if count > 10
-    }
-
-    print("\n========== LOGSENTRY WEEK 1 REPORT ==========")
-    print(f"\nTotal Records:       {total_records}")
-    print(f"Valid Records:       {len(records)}")
-    print(f"Invalid Records:     {len(invalid_records)}")
-    print(f"\nSuccessful Logins:   {status_counts['SUCCESS']}")
-    print(f"Failed Logins:       {status_counts['FAILED']}")
-    print(f"\nUnique IP Addresses: {len(all_ip_counts)}")
-    print(f"Unique Usernames:    {len({r['username'] for r in records})}")
-    print("\nRepeated IPs (all login attempts):")
-    if repeated_ips:
-        for ip, count in sorted(repeated_ips.items()):
-            print(f"{ip} - {count} attempts")
+def print_summary(records, invalid, total, alerts):
+    counts = Counter(r["status"] for r in records)
+    ip_counts = Counter(r["ip"] for r in records if r["status"] == "FAILED")
+    print("\n========== LOGSENTRY SUMMARY ==========")
+    print(f"Total lines:       {total}\nValid records:     {len(records)}\nSkipped lines:     {len(invalid)}")
+    print(f"Successful logins: {counts['SUCCESS']}\nFailed logins:     {counts['FAILED']}")
+    print("\nTop IPs by failed logins:")
+    if ip_counts:
+        print(f"{'IP Address':<18} {'Failures':>8}\n{'-' * 28}")
+        for ip, count in ip_counts.most_common(TOP_N):
+            print(f"{ip:<18} {count:>8}")
     else:
-        print("None detected")
-
-    print("\nINVALID RECORDS:")
-    if invalid_records:
-        for item in invalid_records:
+        print("No failed logins found.")
+    print(f"\nDetection alerts: {len(alerts)}")
+    for alert in alerts:
+        print(f"[ALERT] {alert['rule_name']}: {alert['ip'] or alert['user']} ({alert['count']} failures)")
+    if not alerts:
+        print("No threshold-based alerts.")
+    if invalid:
+        print("\nSkipped line details:")
+        for item in invalid:
             print(f"Line {item['line']}: {item['reason']}")
-    else:
-        print("None")
-
-    print("\n========== LOGSENTRY WEEK 2 REPORT ==========")
-    print("\nTop 5 IPs by failed logins:")
-    for ip, count in failed_ip_counts.most_common(TOP_N):
-        print(f"{ip} - {count} failures")
-    if not failed_ip_counts:
-        print("No failed logins")
-
-    print("\nTop 5 usernames by failed logins:")
-    for username, count in failed_user_counts.most_common(TOP_N):
-        print(f"{username} - {count} failures")
-    if not failed_user_counts:
-        print("No failed logins")
-
-    ip_alerts = find_bursts(records, "ip")
-    user_alerts = find_bursts(records, "username")
-    print(
-        f"\nDetection rule: {FAILURE_THRESHOLD} or more failures "
-        f"within {TIME_WINDOW_MINUTES} minute(s)."
-    )
-    print("\nBrute-force alerts by IP:")
-    if ip_alerts:
-        for ip, count in sorted(ip_alerts.items()):
-            print(f"[ALERT] {ip} - {count} failures within the time window")
-    else:
-        print("No IP-based bursts detected")
-
-    print("\nRepeated failures by username:")
-    if user_alerts:
-        for username, count in sorted(user_alerts.items()):
-            print(f"[ALERT] {username} - {count} failures within the time window")
-    else:
-        print("No username-based bursts detected")
-    print("\n============================================")
+    print("=======================================")
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Analyze authentication logs with LogSentry.")
-    parser.add_argument("log_file", nargs="?", default=str(LOG_FILE),
-                        help="Path to the authentication log file")
-    args = parser.parse_args()
-
-    test_line = (
-        "2026-12-11 10:30:00 username=john_482 "
-        "ip=192.168.1.10 status=SUCCESS"
-    )
-    test_record, test_error = parse_log_line(test_line)
-    print("Single-line regex test: " + ("PASSED" if test_record and not test_error else "FAILED"))
-
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Analyze custom or Linux SSH auth.log files.")
+    parser.add_argument("log_file", nargs="?", help="Input log path")
+    parser.add_argument("--format", choices=("custom", "authlog"), default="custom")
+    parser.add_argument("--year", type=int, help="Year for auth.log timestamps (default: current year)")
+    parser.add_argument("--csv", default=str(CSV_OUTPUT), help="CSV alert output path")
+    parser.add_argument("--json", default=str(JSON_OUTPUT), help="JSON alert output path")
+    args = parser.parse_args(argv)
+    path = Path(args.log_file) if args.log_file else (AUTHLOG_FILE if args.format == "authlog" else LOG_FILE)
+    if not path.exists():
+        print(f"Error: log file not found: {path}", file=sys.stderr)
+        return 1
+    if not path.is_file():
+        print(f"Error: input path is not a file: {path}", file=sys.stderr)
+        return 1
     try:
-        records, invalid_records, total_records = analyze_file(args.log_file)
-    except FileNotFoundError:
-        print(f"Error: {args.log_file} was not found. Keep the log file beside logsentry.py or provide its path.")
-        raise SystemExit(1)
-    print_report(records, invalid_records, total_records)
+        if path.stat().st_size == 0:
+            print(f"Error: log file is empty: {path}", file=sys.stderr)
+            return 1
+        records, invalid, total = analyze_file(path, args.format, args.year)
+    except PermissionError:
+        print(f"Error: permission denied reading {path}. Check file permissions.", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"Error: could not read {path}: {exc}", file=sys.stderr)
+        return 1
+    alerts = build_alerts(records)
+    try:
+        export_alerts(alerts, args.csv, args.json)
+    except PermissionError:
+        print("Error: permission denied writing alert exports. Check output permissions.", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"Error: could not write alert exports: {exc}", file=sys.stderr)
+        return 1
+    print_summary(records, invalid, total, alerts)
+    print(f"\nCSV alerts saved to: {args.csv}\nJSON alerts saved to: {args.json}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
