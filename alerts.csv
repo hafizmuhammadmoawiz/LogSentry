@@ -1,0 +1,2 @@
+time,ip,user,count,rule_name
+2026-12-19 10:01:15,192.0.2.10,,6,failed_login_burst_by_ip
