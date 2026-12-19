@@ -1,25 +1,27 @@
 # LogSentry – Authentication Log Analyzer & Brute-Force Detector
 
-LogSentry is a beginner-friendly Python project developed during the SkillMe Cybersecurity Internship. Week 1 introduced authentication log parsing. Week 2 extends the same project with time-based failed-login detection.
+LogSentry is an educational Python project developed during the SkillMe Cybersecurity Internship. It grows across three weeks: custom authentication log parsing, time-window brute-force detection, and Linux SSH `auth.log` support with CSV/JSON exports.
 
 ## Features
 
-### Week 1 – Log Analysis
-- Reads an authentication log line by line.
-- Extracts timestamp, username, IP address, and login status using regex named groups.
-- Stores valid records as dictionaries.
-- Counts total, valid, and invalid records.
-- Counts successful and failed logins.
-- Reports unique IP addresses and usernames.
-- Skips malformed records and reports their line numbers and reasons.
+### Week 1 – Custom Log Analysis
+- Reads the custom authentication log format line by line.
+- Extracts timestamp, username, IP address, and login status using regular expressions.
+- Counts total, valid, and invalid records, successful and failed logins, unique IPs, and usernames.
+- Skips malformed records and reports line numbers and reasons.
 
 ### Week 2 – Brute-Force Detection
-- Converts timestamps into Python `datetime` objects.
-- Counts failed logins per IP address and per username.
-- Displays the top five IP addresses and usernames by failed-login count.
-- Flags an IP address with at least five failed logins inside a two-minute window.
-- Also reports username-based bursts using the same configurable rule.
-- Uses a sliding-window check after sorting failure timestamps.
+- Counts failed logins per IP and username.
+- Uses a configurable sliding time window and threshold.
+- Displays the top five IPs by failed login count.
+- Flags repeated failures within the configured time window.
+
+### Week 3 – Linux auth.log and Exports
+- Supports the original custom format and common Linux/OpenSSH `auth.log` SSH password events.
+- Selects the parser with `--format custom` or `--format authlog`.
+- Handles missing, empty, unreadable, malformed, and unrelated log lines with clear messages.
+- Exports alerts to `alerts.csv` and `alerts.json`.
+- Prints a readable terminal summary.
 
 ## Project Structure
 
@@ -27,20 +29,68 @@ LogSentry is a beginner-friendly Python project developed during the SkillMe Cyb
 LogSentry/
 ├── logsentry.py
 ├── sample_auth.log
+├── sample_authlog.log
 ├── test_logsentry.py
-└── README.md
+├── README.md
+├── alerts.csv       # generated on run
+└── alerts.json      # generated on run
 ```
 
 ## Requirements
-
 - Python 3.8 or newer
-- `pytest` (only needed to run automated tests)
+- `pytest` to run automated tests (optional for normal use)
 
 The main program uses Python standard-library modules only.
 
-## Configuration
+## Run the custom log format
 
-Open `logsentry.py` and change these values near the top of the file:
+```bash
+python3 logsentry.py --format custom
+```
+
+Or provide a file:
+
+```bash
+python3 logsentry.py sample_auth.log --format custom
+```
+
+## Run Linux auth.log format
+
+Use the fictional included sample:
+
+```bash
+python3 logsentry.py --format authlog
+```
+
+Or provide a file:
+
+```bash
+python3 logsentry.py /path/to/auth.log --format authlog
+```
+
+Traditional syslog timestamps omit the year. LogSentry uses the current year by default. For archived logs, specify the year:
+
+```bash
+python3 logsentry.py sample_authlog.log --format authlog --year 2026
+```
+
+On Ubuntu/Debian, authentication logs are commonly stored at `/var/log/auth.log` and may require elevated read permission. Only analyze logs from systems you own or are authorized to assess. Never commit real authentication logs or personal information.
+
+## Alert exports
+
+Each successful run creates or overwrites `alerts.csv` and `alerts.json`. Each alert includes `time`, `ip`, `user`, `count`, and `rule_name`. IP-based and username-based burst alerts are exported. If no alerts are found, CSV still has its header and JSON contains an empty array.
+
+Choose other output paths if needed:
+
+```bash
+python3 logsentry.py --format authlog --csv reports/alerts.csv --json reports/alerts.json
+```
+
+The output directory must already exist.
+
+## Detection configuration
+
+Edit the values near the top of `logsentry.py`:
 
 ```python
 FAILURE_THRESHOLD = 5
@@ -48,68 +98,29 @@ TIME_WINDOW_MINUTES = 2
 TOP_N = 5
 ```
 
-For example, setting `FAILURE_THRESHOLD = 6` changes the detection rule to six or more failures within the configured time window.
+The default rule flags five or more failed attempts by the same IP or username within two minutes.
 
-## Run the Project
+## Automated tests
 
-Keep `logsentry.py` and `sample_auth.log` in the same folder, then run:
-
-```bash
-python3 logsentry.py
-```
-
-You can also provide another log-file path:
+Install pytest if needed:
 
 ```bash
-python3 logsentry.py path/to/another_auth.log
+sudo apt install python3-pytest -y
 ```
 
-The program first prints each line as it is read, then displays the Week 1 analysis report and the Week 2 detection report.
-
-## Run Automated Tests
-
-Install pytest if it is not already installed:
-
-```bash
-python3 -m pip install pytest
-```
-
-On Kali Linux, if pip installation is restricted by the system Python environment, use a virtual environment:
-
-```bash
-sudo apt update
-sudo apt install python3-venv -y
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install pytest
-```
-
-Run tests from the project folder:
+Run:
 
 ```bash
 python3 -m pytest -v
 ```
 
-Tests cover a five-failure burst inside two minutes, five failures spread over an hour, successful logins, username-based detection, malformed entries, and threshold behavior.
-
-## Sample Log Data
-
-`sample_auth.log` contains generated sample authentication events, including malformed records for parser validation and a burst of failed attempts from `192.168.1.10` for detection testing. All usernames and events are fictional.
+Tests cover Week 2 sliding-window behavior and Week 3 auth.log parsing and CSV/JSON exports.
 
 ## Ethics and Legal Notice
 
-**Only analyze logs from systems you own or have written permission to assess.** Accessing, scanning, or attacking systems without authorization is illegal. This project uses generated sample logs for educational purposes only.
-
-## Learning Objectives
-
-- Python file handling, lists, dictionaries, and `Counter`
-- Regular expressions and named groups
-- Timestamp parsing with `datetime`
-- Sorting events and sliding time windows
-- Threshold-based brute-force detection
-- Writing automated tests with `pytest`
+**Only analyze logs from systems you own or have written permission to assess.** Accessing, scanning, or attacking systems without authorization is illegal. Included log files use fictional usernames and documentation/example IP addresses. Anonymize personal data before sharing any real log-derived material.
 
 ## Internship
 
-**SkillMe Cybersecurity Internship – Week 1 and Week 2**  
+**SkillMe Cybersecurity Internship – Weeks 1, 2, and 3**  
 Project: LogSentry – Authentication Log Analyzer & Brute-Force Detector
