@@ -1,126 +1,124 @@
-# LogSentry – Authentication Log Analyzer & Brute-Force Detector
+# LogSentry – Authentication Log Analyzer & VIP Security Dashboard
 
-LogSentry is an educational Python project developed during the SkillMe Cybersecurity Internship. It grows across three weeks: custom authentication log parsing, time-window brute-force detection, and Linux SSH `auth.log` support with CSV/JSON exports.
+LogSentry is an educational Python project developed during the SkillMe Cybersecurity Internship. It grows from authentication log parsing to brute-force detection, Linux SSH `auth.log` support, alert exports, and an interactive Streamlit security dashboard.
 
-## Features
+## Features by week
 
 ### Week 1 – Custom Log Analysis
-- Reads the custom authentication log format line by line.
+- Reads custom authentication logs line by line.
 - Extracts timestamp, username, IP address, and login status using regular expressions.
-- Counts total, valid, and invalid records, successful and failed logins, unique IPs, and usernames.
+- Counts valid/invalid records and successful/failed logins.
 - Skips malformed records and reports line numbers and reasons.
 
 ### Week 2 – Brute-Force Detection
-- Counts failed logins per IP and username.
-- Uses a configurable sliding time window and threshold.
-- Displays the top five IPs by failed login count.
-- Flags repeated failures within the configured time window.
+- Counts failed logins per IP address and username.
+- Uses a sliding time window and configurable threshold.
+- Flags five or more failures within two minutes by default.
 
 ### Week 3 – Linux auth.log and Exports
-- Supports the original custom format and common Linux/OpenSSH `auth.log` SSH password events.
-- Selects the parser with `--format custom` or `--format authlog`.
-- Handles missing, empty, unreadable, malformed, and unrelated log lines with clear messages.
-- Exports alerts to `alerts.csv` and `alerts.json`.
-- Prints a readable terminal summary.
+- Supports custom logs and common Linux/OpenSSH SSH authentication log lines.
+- Selects the parser using `--format custom` or `--format authlog`.
+- Handles missing, empty, unreadable, malformed, and unrelated log lines.
+- Exports alerts to CSV and JSON.
 
-## Project Structure
+### Week 4 – VIP Security Dashboard
+- Upload `.log` or `.txt` files through Streamlit.
+- Select custom or Linux `auth.log` format.
+- View total logins, successful logins, failed logins, and active alerts.
+- Explore interactive Streamlit charts charts: failed-login timeline, login-outcome donut chart, and top failed source IPs.
+- Review flagged IP addresses, all alerts, parsed records, and skipped lines.
+- Download dashboard alerts as CSV or JSON.
+- Includes a one-page incident summary in `INCIDENT.md`.
+- Premium dark SOC styling with animated entrance, pulsing status indicator, and smooth hover-lift metric cards.
+
+## Project structure
 
 ```text
 LogSentry/
+├── app.py
 ├── logsentry.py
 ├── sample_auth.log
 ├── sample_authlog.log
 ├── test_logsentry.py
+├── INCIDENT.md
+├── requirements.txt
 ├── README.md
-├── alerts.csv       # generated on run
-└── alerts.json      # generated on run
+├── alerts.csv
+├── alerts.json
+└── screenshots/
 ```
 
-## Requirements
-- Python 3.8 or newer
-- `pytest` to run automated tests (optional for normal use)
+## Setup on Kali Linux / Debian / Ubuntu
 
-The main program uses Python standard-library modules only.
-
-## Run the custom log format
+Use a virtual environment. Do not install Python packages into the system Python.
 
 ```bash
-python3 logsentry.py --format custom
+sudo apt update
+sudo apt install python3-venv -y
+cd ~/Documents/Internship/Week\ 1
+python3 -m venv venv
+source venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 ```
 
-Or provide a file:
+If the virtual environment already exists, just activate it and install the requirements.
+
+## Run the dashboard
 
 ```bash
-python3 logsentry.py sample_auth.log --format custom
+streamlit run app.py
 ```
 
-## Run Linux auth.log format
+Open the local URL printed by Streamlit, normally `http://localhost:8501`.
 
-Use the fictional included sample:
+- Upload `sample_auth.log` and choose **Custom**.
+- Upload `sample_authlog.log` and choose **Linux auth.log**; use year **2026** for this sample.
+
+## Run the command-line analyzer
 
 ```bash
-python3 logsentry.py --format authlog
+python logsentry.py --format custom
+python logsentry.py --format authlog --year 2026
 ```
 
-Or provide a file:
+A file path can also be supplied:
 
 ```bash
-python3 logsentry.py /path/to/auth.log --format authlog
+python logsentry.py /path/to/auth.log --format authlog --year 2026
 ```
 
-Traditional syslog timestamps omit the year. LogSentry uses the current year by default. For archived logs, specify the year:
+## Run automated tests
 
 ```bash
-python3 logsentry.py sample_authlog.log --format authlog --year 2026
+python -m pytest -v
 ```
 
-On Ubuntu/Debian, authentication logs are commonly stored at `/var/log/auth.log` and may require elevated read permission. Only analyze logs from systems you own or are authorized to assess. Never commit real authentication logs or personal information.
+The existing regression suite contains 12 tests for brute-force detection, both parsers, malformed input, and CSV/JSON exports.
 
-## Alert exports
+## Incident summary
 
-Each successful run creates or overwrites `alerts.csv` and `alerts.json`. Each alert includes `time`, `ip`, `user`, `count`, and `rule_name`. IP-based and username-based burst alerts are exported. If no alerts are found, CSV still has its header and JSON contains an empty array.
+See [`INCIDENT.md`](INCIDENT.md) for the sample SSH incident timeline, detection details, potential impact, and defensive recommendations.
 
-Choose other output paths if needed:
+## Ethics and legal notice
 
-```bash
-python3 logsentry.py --format authlog --csv reports/alerts.csv --json reports/alerts.json
-```
-
-The output directory must already exist.
-
-## Detection configuration
-
-Edit the values near the top of `logsentry.py`:
-
-```python
-FAILURE_THRESHOLD = 5
-TIME_WINDOW_MINUTES = 2
-TOP_N = 5
-```
-
-The default rule flags five or more failed attempts by the same IP or username within two minutes.
-
-## Automated tests
-
-Install pytest if needed:
-
-```bash
-sudo apt install python3-pytest -y
-```
-
-Run:
-
-```bash
-python3 -m pytest -v
-```
-
-Tests cover Week 2 sliding-window behavior and Week 3 auth.log parsing and CSV/JSON exports.
-
-## Ethics and Legal Notice
-
-**Only analyze logs from systems you own or have written permission to assess.** Accessing, scanning, or attacking systems without authorization is illegal. Included log files use fictional usernames and documentation/example IP addresses. Anonymize personal data before sharing any real log-derived material.
+**Only analyze logs from systems you own or have written permission to assess.** Accessing, scanning, or attacking systems without authorization is illegal. The included sample logs use fictional usernames and documentation/example IP addresses. Anonymize personal data before sharing any real log-derived material. Alerts are indicators for investigation, not proof of compromise.
 
 ## Internship
 
-**SkillMe Cybersecurity Internship – Weeks 1, 2, and 3**  
-Project: LogSentry – Authentication Log Analyzer & Brute-Force Detector
+**SkillMe Cybersecurity Internship – Weeks 1, 2, 3, and 4**  
+Project: LogSentry – Authentication Log Analyzer & Security Dashboard
+
+
+## Week 4 — Responsive VIP dashboard
+- Streamlit dashboard with a persistent expandable sidebar and responsive card layout.
+- Eight separated KPI cards with subtle entrance and hover-lift animations.
+- Failed-login timeline, lightweight login-outcome donut chart, top failed source IPs, and flagged IP table.
+- CSV and JSON alert downloads, parsed-record and skipped-line inspection.
+- Uses Streamlit and pandas without heavy charting dependencies.
+
+Run locally:
+```bash
+python -m pip install -r requirements.txt
+streamlit run app.py
+```
